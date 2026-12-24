@@ -21,6 +21,12 @@ view_bp = Blueprint('view', __name__)
 # SQL
 # ---------------------------------------------------------------------------
 
+_SQL_LIST_TEMPLATE_CANDIDATES = """
+    SELECT id, display_name, visualization
+    FROM files
+    WHERE user_id = ? AND id != ? AND visualization IS NOT NULL AND visualization != ''
+"""
+
 _SQL_GET_SOURCE_FILES = """
     SELECT id, original_name, mime_type, role
     FROM source_files
@@ -196,6 +202,28 @@ def _get_document_text(file, file_id):
 
 
 
+_TEMPLATE_PATTERN = re.compile(
+    r'\b(template|follow|same (format|layout|style)|format (as|like)|layout (as|of|like)|'
+    r'style (as|of|like)|like the|based on|model (it )?(on|after))\b',
+    re.IGNORECASE,
+)
+
+
+def _find_template_doc(user_id, current_id, message):
+    """Return (name, html) of the user's other doc named in a template-style request, else None.
+    Longest matching display name wins."""
+    if not _TEMPLATE_PATTERN.search(message):
+        return None
+    lowered = message.lower()
+    with db() as conn:
+        rows = conn.execute(_SQL_LIST_TEMPLATE_CANDIDATES, (user_id, current_id)).fetchall()
+    matches = [r for r in rows if r['display_name'] and r['display_name'].lower() in lowered]
+    if not matches:
+        return None
+    best = max(matches, key=lambda r: len(r['display_name']))
+    return best['display_name'], best['visualization']
+
+
 _REREAD_PATTERN = re.compile(
     r'\b(re-?read|original (data|document)|all (data|items)|missing data|'
     r'from the source|don\'t see|where is|repopulate|reload|start over|'
@@ -363,7 +391,17 @@ def chat(file_id):
         bot.instructions = file.get('instructions') or None
         style_refs = _get_style_refs(file_id, user['id'])
 
-        if current_html and not _needs_full_reread(message):
+        template = _find_template_doc(user['id'], file_id, message)
+
+        if template:
+            current_app.logger.info('chat: template path (%s)', template[0])
+            result = bot.process(
+                _get_document_text(file, file_id), message,
+                current_html=current_html or None,
+                template_html=template[1], template_name=template[0],
+                style_refs=style_refs or None,
+            )
+        elif current_html and not _needs_full_reread(message):
             if current_html and _incorporate_pattern_match(message):
                 # Refine the existing visualization, augmented with all source data,
                 # so the model can add the new rows while keeping the existing structure.
