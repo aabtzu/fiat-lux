@@ -380,7 +380,8 @@ def chat(file_id):
                         result['html'] = _inject_chart(current_html, result['html'])
                 else:
                     current_app.logger.info('chat: refine path (Sonnet + full HTML, %d chars)', len(current_html))
-                    result = bot.refine(current_html, message, style_refs=style_refs or None)
+                    result = bot.refine(current_html, message, style_refs=style_refs or None,
+                                        source_text=_get_document_text(file, file_id) or None)
         else:
             current_app.logger.info('chat: full process path (Sonnet + document text)')
             text = _get_document_text(file, file_id)
